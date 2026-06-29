@@ -25,6 +25,7 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethodWifiAware
 import java.util.ArrayDeque
 import java.util.Queue
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Abstraction for data transfer between prover and verifier devices.
@@ -178,79 +179,48 @@ abstract class DataTransport(
         private set
 
     // Note: The report*() methods are safe to call from any thread.
-    protected fun reportConnecting() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
+    //
+    // Dispatches a listener callback on the caller-supplied executor, guarded against the
+    // teardown race where that executor is shut down (during close()) while a transport
+    // thread is still running. A bare executor.execute() would throw
+    // RejectedExecutionException on a raw thread and crash the whole process. The callback
+    // is gated on inhibitCallbacks (both before and inside the task) so callbacks issued
+    // after teardown are dropped rather than fatal.
+    private fun dispatchToListener(action: Listener.() -> Unit) {
+        val listener = listener ?: return
+        val executor = listenerExecutor ?: return
+        if (inhibitCallbacks) {
+            return
+        }
+        try {
+            executor.execute {
                 if (!inhibitCallbacks) {
-                    listener.onConnecting()
+                    listener.action()
                 }
-            })
+            }
+        } catch (e: RejectedExecutionException) {
+            // Executor was shut down during teardown. Expected drop the callback.
         }
     }
+
+    protected fun reportConnecting() = dispatchToListener { onConnecting() }
 
     protected fun reportConnected() {
         isConnected = true
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onConnected()
-                }
-            })
-        }
+        dispatchToListener { onConnected() }
     }
 
-    protected fun reportDisconnected() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onDisconnected()
-                }
-            })
-        }
-    }
+    protected fun reportDisconnected() = dispatchToListener { onDisconnected() }
 
     protected fun reportMessageReceived(data: ByteArray) {
         messageReceivedQueue.add(data)
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onMessageReceived()
-                }
-            })
-        }
+        dispatchToListener { onMessageReceived() }
     }
 
-    protected fun reportTransportSpecificSessionTermination() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onTransportSpecificSessionTermination()
-                }
-            })
-        }
-    }
+    protected fun reportTransportSpecificSessionTermination() =
+        dispatchToListener { onTransportSpecificSessionTermination() }
 
-    protected fun reportError(error: Throwable) {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onError(error)
-                }
-            })
-        }
-    }
+    protected fun reportError(error: Throwable) = dispatchToListener { onError(error) }
 
     /**
      * Interface for listener.
