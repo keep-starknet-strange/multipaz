@@ -47,9 +47,11 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
         val adapter = context.getSystemService(
             BluetoothManager::class.java
         ).adapter
+        // cancelDiscovery() cancels classic Bluetooth inquiry (not BLE scanning) and returns
+        // false when no such discovery is running or the call is a no-op. That is not fatal for
+        // opening the L2CAP socket, so warn and continue rather than aborting the connection.
         if (!adapter.cancelDiscovery()) {
-            reportError(Error("Error canceling BluetoothDiscovery"))
-            return
+            Logger.w(TAG, "cancelDiscovery() returned false; proceeding with L2CAP connect")
         }
         Logger.d(TAG, "Connecting to " + bluetoothDevice.address + " and PSM " + psm)
         val connectThread: Thread = object : Thread() {
@@ -200,7 +202,9 @@ internal fun InputStream.readNOctets(len: UInt): ByteArray {
         if (numBytesRead == -1) {
             throw IllegalStateException("Failed reading from input stream")
         }
-        bsb.append(buf)
+        // read() may return fewer bytes than requested; only append what was actually read,
+        // otherwise the trailing (zero) bytes of buf corrupt and inflate the message.
+        bsb.append(buf, 0, numBytesRead)
         remaining -= numBytesRead.toUInt()
     }
     return bsb.toByteString().toByteArray()
