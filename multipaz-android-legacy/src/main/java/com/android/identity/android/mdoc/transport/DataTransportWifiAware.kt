@@ -550,7 +550,10 @@ Content-Type: application/CBOR
                         reportError(Error("No Content-Length header"))
                         return
                     }
-                    if (contentLength > 1024 * 1024) {
+                    // mdoc responses carrying ZK proofs run to several MB, well past the old
+                    // 1 MB cap. Allow up to 16 MB. The data-path peer is physically present and
+                    // already authenticated via the session passphrase.
+                    if (contentLength > 16 * 1024 * 1024) {
                         reportError(Error("Content-Length $contentLength rejected"))
                         return
                     }
